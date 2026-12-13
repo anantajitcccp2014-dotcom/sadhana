@@ -39,7 +39,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{background:#eef1f5;background:var(--bg);margin:0}
-body{color:#1d2433;color:var(--ink);font-family:"Manrope", Roboto, "Droid Sans", sans-serif;font-family:var(--f-body);font-size:15px;line-height:1.45;padding:12px 16px 40px;-webkit-text-size-adjust:100%}
+body{color:#1d2433;color:var(--ink);font-family:"Manrope", Roboto, "Droid Sans", sans-serif;font-family:var(--f-body);font-size:15px;line-height:1.45;padding:12px 16px 40px;padding-bottom:calc(40px + env(safe-area-inset-bottom,0px));-webkit-text-size-adjust:100%}
 .wrap{max-width:520px;margin:0 auto}
 .wrap > *{margin-bottom:14px}
 button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;-webkit-tap-highlight-color:transparent;-webkit-appearance:none}
@@ -186,7 +186,7 @@ td.dim{color:#64708a;color:var(--muted)}
 /* полноэкранный таймер: всегда тёмный */
 .focus{position:fixed;top:0;left:0;right:0;bottom:0;z-index:50;background:#0e1220;background:var(--focus-bg);color:#f1ede4;color:var(--focus-ink);text-align:center;
   display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column;
-  -webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;padding:32px 20px 24px}
+  -webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;padding:32px 20px 24px;padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
 .focus .fname{font-family:"Yeseva One", Georgia, serif;font-family:var(--f-display);font-size:1.6rem;color:#f0a04a;color:var(--pf)}
 .focus .fsince{color:#8d93a8;color:var(--focus-muted);font-size:.9rem;font-family:"JetBrains Mono", "Roboto Mono", "Droid Sans Mono", monospace;font-family:var(--f-num);margin-top:6px}
 .focus .fclock{font-family:"JetBrains Mono", "Roboto Mono", "Droid Sans Mono", monospace;font-family:var(--f-num);font-weight:700;line-height:1;font-size:22vw;color:#f0a04a;color:var(--pf);letter-spacing:-.03em}
@@ -465,7 +465,16 @@ td.dim{color:#64708a;color:var(--muted)}
     } else { t.start=new Date().toISOString(); setVal(cur,id,t); openFocus(id); }
   }
   var focusId=null;
-  function screenOn(on){ try{ if(App) App.keepScreenOn(!!on); }catch(e){} }
+  // В Android экран держит само приложение; в браузере (iPhone, веб-версия) — Wake Lock API.
+  var wakeLock=null;
+  function screenOn(on){
+    if(App){ try{ App.keepScreenOn(!!on); }catch(e){} return; }
+    if(on){
+      if(wakeLock || !navigator.wakeLock || document.visibilityState!=='visible') return;
+      navigator.wakeLock.request('screen').then(function(l){ wakeLock=l; l.addEventListener('release',function(){ wakeLock=null; }); }).catch(function(){});
+    } else if(wakeLock){ try{ wakeLock.release(); }catch(e){} wakeLock=null; }
+  }
+  document.addEventListener('visibilitychange', function(){ if(focusId && document.visibilityState==='visible') screenOn(true); });
   function openFocus(id){
     var p=pById(id); if(!p) return;
     focusId=id; $('focus').className='focus c-'+(p.color||'dawn');
@@ -716,6 +725,11 @@ td.dim{color:#64708a;color:var(--muted)}
   try{ if(App && App.isDark()) document.documentElement.setAttribute('data-theme','dark'); }catch(e){}
   if(!App && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.setAttribute('data-theme','dark');
   loadAll(); render();
+  if(!App){
+    // веб-версия: попросить браузер не стирать записи и работать без интернета
+    try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){}); }catch(e){}
+    if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')) navigator.serviceWorker.register('sw.js').catch(function(){});
+  }
   // если таймер шёл, когда приложение закрыли, — сразу показать его
   visible().forEach(function(p){ if(!focusId && p.type==='timer' && tv(todayKey(),p.id).start){ cur=todayKey(); render(); openFocus(p.id); } });
 })();

@@ -152,7 +152,16 @@
     } else { t.start=new Date().toISOString(); setVal(cur,id,t); openFocus(id); }
   }
   var focusId=null;
-  function screenOn(on){ try{ if(App) App.keepScreenOn(!!on); }catch(e){} }
+  // В Android экран держит само приложение; в браузере (iPhone, веб-версия) — Wake Lock API.
+  var wakeLock=null;
+  function screenOn(on){
+    if(App){ try{ App.keepScreenOn(!!on); }catch(e){} return; }
+    if(on){
+      if(wakeLock || !navigator.wakeLock || document.visibilityState!=='visible') return;
+      navigator.wakeLock.request('screen').then(function(l){ wakeLock=l; l.addEventListener('release',function(){ wakeLock=null; }); }).catch(function(){});
+    } else if(wakeLock){ try{ wakeLock.release(); }catch(e){} wakeLock=null; }
+  }
+  document.addEventListener('visibilitychange', function(){ if(focusId && document.visibilityState==='visible') screenOn(true); });
   function openFocus(id){
     var p=pById(id); if(!p) return;
     focusId=id; $('focus').className='focus c-'+(p.color||'dawn');
@@ -403,6 +412,11 @@
   try{ if(App && App.isDark()) document.documentElement.setAttribute('data-theme','dark'); }catch(e){}
   if(!App && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.setAttribute('data-theme','dark');
   loadAll(); render();
+  if(!App){
+    // веб-версия: попросить браузер не стирать записи и работать без интернета
+    try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){}); }catch(e){}
+    if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost')) navigator.serviceWorker.register('sw.js').catch(function(){});
+  }
   // если таймер шёл, когда приложение закрыли, — сразу показать его
   visible().forEach(function(p){ if(!focusId && p.type==='timer' && tv(todayKey(),p.id).start){ cur=todayKey(); render(); openFocus(p.id); } });
 })();
