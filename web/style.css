@@ -170,6 +170,35 @@ td.dim{color:var(--muted)}
 .danger{width:100%;padding:10px;color:var(--danger);font-weight:600;font-size:.9rem}
 .danger.armed{background:var(--danger);color:var(--surface);border-radius:10px}
 
+/* будильник */
+.alarmline{background:var(--night-soft);border-radius:12px;padding:10px 12px}
+.alarmline .atop{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;-webkit-flex-wrap:wrap;flex-wrap:wrap}
+.alarmline .ainfo{color:var(--night);margin:4px 8px 4px 0}
+.alarmline .ainfo b{font-family:var(--f-num);font-size:1.35rem;margin:0 8px 0 6px}
+.alarmline .ainfo span{font-size:.85rem}
+.alarmline .ainfo .aicon{font-size:1rem}
+.alarmline .abtns button{font-size:.85rem;font-weight:600;color:var(--night);padding:6px 8px;text-decoration:underline;text-underline-offset:3px}
+.alarmline .aedit{margin-top:8px;font-size:.88rem;color:var(--muted)}
+.alarmline .aedit input{font-family:var(--f-num);font-size:1.05rem;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);margin:0 10px 0 8px}
+.alarmline .aedit .primary{background:var(--night);color:var(--surface);border-radius:999px;padding:8px 16px;font-weight:700}
+.alarmline .hint2:empty{display:none}
+.alarmline .hint2{margin-top:6px;color:var(--danger)}
+.alarmset{width:100%;border:1.5px dashed var(--night);color:var(--night);border-radius:12px;padding:10px;font-weight:700;font-size:.9rem}
+.hm{font-size:.95rem;color:var(--muted)}
+.field .hm input{width:4.6em;font:inherit;font-family:var(--f-num);font-size:1.05rem;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);margin-right:4px}
+.field .hm input + input{margin-left:10px}
+.sounds .snd{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
+.sounds .snd.on{border-color:var(--dawn);background:var(--dawn-soft)}
+.sounds .pick{-webkit-box-flex:1;-webkit-flex:1;flex:1;min-width:0;text-align:left;padding:11px 12px;font-size:.92rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sounds .snd.on .pick{font-weight:700;color:var(--dawn)}
+.sounds .pick i{font-style:normal;display:inline-block;width:1.3em}
+.sounds .sndplay{width:44px;height:40px;color:var(--muted);font-size:1rem;-webkit-flex:none;flex:none}
+.sounds .sndplay.on{color:var(--dawn)}
+.sounds .own{width:100%;padding:10px;color:var(--dawn);font-weight:600;font-size:.88rem;text-align:left}
+#alBox > *{margin-top:12px}
+.alwarn{border-left:3px solid var(--danger);padding:6px 10px;font-size:.84rem;margin-top:8px}
+.alwarn button{color:var(--dawn);font-weight:700;text-decoration:underline;padding:4px 0;display:block}
+
 /* резервная копия */
 .backup button{border:1px solid var(--line);border-radius:10px;padding:11px 8px;text-align:center;font-size:.85rem;font-weight:600}
 .hint2{font-size:.78rem;color:var(--muted)}

@@ -26,7 +26,8 @@
     {id:'read',  name:'Чтение книг',     type:'timer',   color:'dawn'},
     {id:'sloka', name:'Повторение шлок', type:'timer',   color:'night'}
   ]; }
-  var state = {sleepOn:true, practices:defaultPractices(), welcomed:false};
+  function defaultAlarm(){ return {on:false, h:7, m:0, sound:'birds_bells', customUri:'', customName:'', seconds:60, fade:true}; }
+  var state = {sleepOn:true, practices:defaultPractices(), welcomed:false, alarm:defaultAlarm()};
   var days = {};
   function todayKey(){ return keyOf(new Date()); }
   var cur = todayKey(), lastToday = cur;
@@ -52,7 +53,7 @@
 
   // ---------- хранение ----------
   var LSK = 'sadhana-v1';
-  function snapshot(){ var list=[]; for(var k in days) list.push(days[k]); return JSON.stringify({app:'sadhana', version:2, sleepOn:state.sleepOn, welcomed:state.welcomed, practices:state.practices, days:list}); }
+  function snapshot(){ var list=[]; for(var k in days) list.push(days[k]); return JSON.stringify({app:'sadhana', version:2, sleepOn:state.sleepOn, welcomed:state.welcomed, alarm:state.alarm, practices:state.practices, days:list}); }
   function loadAll(){
     var raw=null;
     try{ raw = App ? App.load() : localStorage.getItem(LSK); }catch(e){}
@@ -62,6 +63,7 @@
       if(o.practices && o.practices.length!=null){ state.practices=o.practices; }
       else { state.welcomed=true; var j=pById('japa'); if(o.goal && j) j.goal=o.goal; } // данные первой версии
       if(o.sleepOn===false) state.sleepOn=false;
+      if(o.alarm) state.alarm=extend(defaultAlarm(), o.alarm);
       if(o.welcomed) state.welcomed=true;
       (o.days||[]).forEach(function(d){ d=migrateDay(d); if(d) days[d.date]=d; });
       return true;
@@ -81,14 +83,85 @@
 
   // ---------- подъём / отбой ----------
   $('btnWake').onclick = function(){
+    if(alarmInfo().ringing) stopRing();
     if(cur===todayKey()) setDay(cur,{wake:new Date().toISOString()});
     else $('inWake').focus();
   };
   $('btnSleep').onclick = function(){
     var now=new Date(), early=now.getHours()<CUTOFF, k=early?addDays(todayKey(),-1):todayKey();
-    if(cur===todayKey() || (early && cur===k)){ cur=k; setDay(k,{sleep:now.toISOString()}); }
+    if(cur===todayKey() || (early && cur===k)){
+      cur=k;
+      if(hasAlarm && state.alarm.on) setAlarmAt(now.getTime() + ((+state.alarm.h||0)*60 + (+state.alarm.m||0))*60000);
+      setDay(k,{sleep:now.toISOString()});
+    }
     else $('inSleep').focus();
   };
+
+  // ---------- будильник после отбоя (только в Android-приложении) ----------
+  var hasAlarm = !!(App && App.setAlarm);
+  var SOUNDS = [['birds_bells','Птички и колокольчики'],['birds','Только птички'],['bells','Колокольчики'],['bowl','Поющая чаша']];
+  var info = {at:0, ringing:false};
+  function alarmInfo(){
+    if(!hasAlarm) return info;
+    try{ info = JSON.parse(App.alarmInfo()); }catch(e){}
+    return info;
+  }
+  function soundValue(){ var a=state.alarm; return (a.sound==='custom' && a.customUri) ? a.customUri : (a.sound==='custom' ? 'birds_bells' : a.sound); }
+  function setAlarmAt(ms){
+    var a=state.alarm, r='error';
+    try{ r = App.setAlarm(String(Math.round(ms)), soundValue(), Math.max(5, Math.min(1800, +a.seconds||60)), !!a.fade); }catch(e){}
+    alarmInfo(); renderAlarm();
+    $('alarmWarn').textContent = r==='inexact' ? 'Телефон разрешил только примерный будильник: он может прозвенеть на несколько минут позже. Проверьте ⚙ → Будильник.' :
+                                 r==='error' ? 'Не получилось завести будильник.' : '';
+  }
+  // при смене мелодии, длительности и т. п. уже заведённый будильник получает новые настройки
+  function refreshAlarm(){ if(hasAlarm && info.at > Date.now()) setAlarmAt(info.at); }
+  function fmtLeft(ms){ var m=Math.max(0,Math.round(ms/60000)), h=Math.floor(m/60); return 'через '+(h?h+' ч ':'')+(m%60)+' мин'; }
+  function renderAlarm(){
+    var show = hasAlarm && state.sleepOn;
+    var set = show && info.at > Date.now();
+    $('alarmLine').hidden = !set;
+    $('alarmSet').hidden = !(show && state.alarm.on && !set && cur===todayKey());
+    if(set){
+      $('alarmAt').textContent = hm(new Date(info.at).toISOString());
+      $('alarmLeft').textContent = fmtLeft(info.at-Date.now());
+    } else $('alarmEdit').hidden = true;
+  }
+  function openAlarmEdit(){
+    var t = info.at > Date.now() ? new Date(info.at) : new Date(Date.now()+((+state.alarm.h||0)*60+(+state.alarm.m||0))*60000);
+    $('alarmTime').value = pad(t.getHours())+':'+pad(t.getMinutes());
+    $('alarmLine').hidden=false; $('alarmEdit').hidden=false; $('alarmTime').focus();
+  }
+  $('alarmChange').onclick = function(){ if($('alarmEdit').hidden) openAlarmEdit(); else $('alarmEdit').hidden=true; };
+  $('alarmSet').onclick = openAlarmEdit;
+  $('alarmTimeOk').onclick = function(){
+    var v=$('alarmTime').value; if(!v) return;
+    var p=v.split(':'), d=new Date(); d.setHours(+p[0], +p[1], 0, 0);
+    if(d.getTime() <= Date.now()+30000) d.setDate(d.getDate()+1);   // время уже прошло — значит, завтра
+    $('alarmEdit').hidden=true; setAlarmAt(d.getTime());
+  };
+  $('alarmCancel').onclick = function(){ try{ App.cancelAlarm(); }catch(e){} alarmInfo(); $('alarmWarn').textContent=''; renderAlarm(); };
+
+  // экран «Доброе утро»
+  function showRing(on){
+    $('ringScreen').hidden = !on;
+    document.body.style.overflow = on ? 'hidden' : (focusId ? 'hidden' : '');
+    if(on){ var n=new Date(); $('ringClock').textContent=pad(n.getHours())+':'+pad(n.getMinutes()); $('ringDate').textContent=DOW[n.getDay()]+', '+n.getDate()+' '+MON[n.getMonth()];
+      var sb=sleepBefore(todayKey()), s=day(addDays(todayKey(),-1)).sleep;
+      $('ringNote').textContent = s ? 'лёг в '+hm(s)+' · сон '+fmtDur((Date.now()-new Date(s))/60000) : ''; }
+  }
+  function stopRing(){ try{ App.stopAlarm(); }catch(e){} info.ringing=false; showRing(false); }
+  function markWake(ms){ var k=keyOf(new Date(ms)); cur=k; setDay(k,{wake:new Date(ms).toISOString()}); }
+  $('ringWoke').onclick = function(){ stopRing(); markWake(Date.now()); };
+  $('ringMute').onclick = stopRing;
+  function checkAlarm(){
+    if(!hasAlarm) return;
+    var was=info.ringing; alarmInfo();
+    var pw=0; try{ pw=+App.takePendingWake(); }catch(e){}
+    if(pw>0) markWake(pw);
+    if(info.ringing!==was || info.ringing!==!$('ringScreen').hidden) showRing(!!info.ringing);
+    renderAlarm();
+  }
   function timeOn(k, v, evening){
     var p=v.split(':'), h=+p[0], m=+p[1], d=fromKey(k);
     if(evening && h<CUTOFF) d.setDate(d.getDate()+1);
@@ -173,6 +246,7 @@
   $('fStop').onclick = function(){ if(focusId) toggleTimer(focusId); };
   $('fHide').onclick = closeFocus;
   window.onBack = function(){
+    if(!$('ringScreen').hidden){ stopRing(); return true; }
     if(focusId){ closeFocus(); return true; }
     if(!$('settings').hidden){ closeSettings(); return true; }
     return false;
@@ -182,7 +256,7 @@
   $('prev').onclick=function(){ cur=addDays(cur,-1); render(); };
   $('next').onclick=function(){ if(cur<todayKey()){ cur=addDays(cur,1); render(); } };
   $('hist').onclick = function(e){ var tr=closestAttr(e.target,'data-d',this); if(tr){ cur=tr.getAttribute('data-d'); render(); window.scrollTo(0,0); } };
-  window.onResume = function(){ var t=todayKey(); if(t!==lastToday){ if(cur===lastToday) cur=t; lastToday=t; } render(); };
+  window.onResume = function(){ var t=todayKey(); if(t!==lastToday){ if(cur===lastToday) cur=t; lastToday=t; } render(); checkAlarm(); if(!$('settings').hidden) renderAlarmSettings(); };
 
   // ---------- расчёты ----------
   function sleepBefore(k){ var w=day(k).wake, s=day(addDays(k,-1)).sleep; if(!w||!s) return null; var m=(new Date(w)-new Date(s))/60000; return (m>0&&m<20*60)?m:null; }
@@ -215,6 +289,7 @@
       if(document.activeElement!==$('inSleep')) $('inSleep').value=s||'';
       $('sleepDur').textContent=fmtDur(sleepBefore(cur));
     }
+    renderAlarm();
     renderPractices(d);
     tick();
 
@@ -276,6 +351,13 @@
     }
   }
   setInterval(tick,1000);
+  var pollN=0;
+  setInterval(function(){
+    if(!hasAlarm || document.visibilityState!=='visible') return;
+    if(++pollN%3===0) checkAlarm();
+    else if(info.at > Date.now()) $('alarmLeft').textContent = fmtLeft(info.at-Date.now());
+    else if(info.at) renderAlarm();
+  },1000);
   setInterval(function(){ var t=todayKey(); if(t!==lastToday){ if(cur===lastToday) cur=t; lastToday=t; render(); } },30000);
 
   // ---------- приветствие ----------
@@ -284,10 +366,60 @@
 
   // ---------- настройки ----------
   function openSettings(){ setStatus(''); closeEditor(); $('main').hidden=true; $('settings').hidden=false; renderSettings(); window.scrollTo(0,0); }
-  function closeSettings(){ setStatus(''); closeEditor(); $('settings').hidden=true; $('main').hidden=false; render(); window.scrollTo(0,0); }
+  function closeSettings(){ if(previewing){ previewing=null; try{ App.stopPreviewSound(); }catch(e){} } setStatus(''); closeEditor(); $('settings').hidden=true; $('main').hidden=false; render(); window.scrollTo(0,0); }
   $('openSettings').onclick=openSettings;
   $('closeSettings').onclick=closeSettings;
   $('sleepOn').onchange=function(e){ state.sleepOn=!!e.target.checked; persist(); };
+
+  // настройки будильника
+  var previewing=null;
+  function renderAlarmSettings(){
+    $('alarmSettings').hidden = !hasAlarm;
+    if(!hasAlarm) return;
+    var a=state.alarm; alarmInfo();
+    $('alOn').checked=!!a.on; $('alBox').hidden=!a.on;
+    if(document.activeElement!==$('alH')) $('alH').value=a.h;
+    if(document.activeElement!==$('alM')) $('alM').value=a.m;
+    if(document.activeElement!==$('alSec')) $('alSec').value=a.seconds;
+    $('alFade').checked=!!a.fade;
+    var rows=SOUNDS.map(function(x){
+      return '<div class="snd'+(a.sound===x[0]?' on':'')+'"><button class="pick" data-s="'+x[0]+'"><i>'+(a.sound===x[0]?'●':'○')+'</i>'+x[1]+'</button><button class="sndplay'+(previewing===x[0]?' on':'')+'" data-play="'+x[0]+'" aria-label="Прослушать">'+(previewing===x[0]?'■':'▶')+'</button></div>';
+    });
+    if(a.customUri) rows.push('<div class="snd'+(a.sound==='custom'?' on':'')+'"><button class="pick" data-s="custom"><i>'+(a.sound==='custom'?'●':'○')+'</i>'+esc(a.customName||'Свой звук')+'</button><button class="sndplay'+(previewing==='custom'?' on':'')+'" data-play="custom" aria-label="Прослушать">'+(previewing==='custom'?'■':'▶')+'</button></div>');
+    rows.push('<button class="own" id="alOwn">'+(a.customUri?'Выбрать другой свой звук…':'+ Свой звук из телефона…')+'</button>');
+    $('alSounds').innerHTML=rows.join('');
+    var w=[];
+    if(info.notifOk===false) w.push('Уведомления для «Садханы» выключены — экран будильника может не появиться.<button data-fix="notif">Открыть настройки уведомлений</button>');
+    if(info.batteryOk===false) w.push('Чтобы телефон не «усыпил» будильник, разрешите приложению работать в фоне.<button data-fix="battery">Разрешить работу в фоне</button>');
+    if(info.exact===false) w.push('Телефон не разрешил точные будильники — звонок может опоздать на несколько минут.');
+    if(info.volumeZero) w.push('Громкость будильника в телефоне на нуле — звука не будет. Прибавьте громкость будильника кнопками громкости или в настройках звука.');
+    $('alChecks').innerHTML = a.on ? w.map(function(t){ return '<div class="alwarn">'+t+'</div>'; }).join('') : '';
+  }
+  function saveAlarm(){ persist(); refreshAlarm(); renderAlarmSettings(); }
+  $('alOn').onchange=function(e){ state.alarm.on=!!e.target.checked; if(!state.alarm.on){ try{ App.cancelAlarm(); }catch(err){} alarmInfo(); } saveAlarm(); };
+  $('alH').onchange=function(e){ var v=parseInt(e.target.value,10); state.alarm.h=(v>=0&&v<=16)?v:7; saveAlarm(); };
+  $('alM').onchange=function(e){ var v=parseInt(e.target.value,10); state.alarm.m=(v>=0&&v<=59)?v:0; saveAlarm(); };
+  $('alSec').onchange=function(e){ var v=parseInt(e.target.value,10); state.alarm.seconds=(v>=5&&v<=1800)?v:60; saveAlarm(); };
+  $('alFade').onchange=function(e){ state.alarm.fade=!!e.target.checked; saveAlarm(); };
+  $('alSounds').onclick=function(e){
+    var b=closestAttr(e.target,'data-s',this) || closestAttr(e.target,'data-play',this) || (e.target.id==='alOwn'?e.target:null);
+    if(!b) return;
+    if(b.id==='alOwn'){ try{ App.pickSound(); }catch(err){} return; }
+    var pl=b.getAttribute('data-play');
+    if(pl){
+      if(previewing===pl){ previewing=null; try{ App.stopPreviewSound(); }catch(err){} }
+      else { previewing=pl; try{ App.previewSound(pl==='custom'?state.alarm.customUri:pl); }catch(err){ previewing=null; } }
+      renderAlarmSettings(); return;
+    }
+    state.alarm.sound=b.getAttribute('data-s'); saveAlarm();
+  };
+  $('alChecks').onclick=function(e){
+    var f=e.target.getAttribute && e.target.getAttribute('data-fix');
+    if(f==='notif') try{ App.openNotificationSettings(); }catch(err){}
+    if(f==='battery') try{ App.openBatterySettings(); }catch(err){}
+  };
+  window.onPreviewEnd=function(failed){ previewing=null; if(!$('settings').hidden) renderAlarmSettings(); if(failed===true) setStatus('Этот звук не получается воспроизвести.', true); };
+  window.onSoundPicked=function(uri,name){ state.alarm.customUri=uri; state.alarm.customName=name; state.alarm.sound='custom'; saveAlarm(); };
 
   function describe(p){
     var t=TYPE_NAME[p.type]||p.type;
@@ -296,6 +428,7 @@
     return t+' «сделано»';
   }
   function renderSettings(){
+    renderAlarmSettings();
     $('sleepOn').checked=state.sleepOn;
     var n=state.practices.length;
     $('plist').innerHTML = n ? state.practices.map(function(p,i){
@@ -411,7 +544,7 @@
   // ---------- запуск ----------
   try{ if(App && App.isDark()) document.documentElement.setAttribute('data-theme','dark'); }catch(e){}
   if(!App && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.setAttribute('data-theme','dark');
-  loadAll(); render();
+  loadAll(); render(); checkAlarm();
   if(!App){
     // веб-версия: попросить браузер не стирать записи и работать без интернета
     try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){}); }catch(e){}

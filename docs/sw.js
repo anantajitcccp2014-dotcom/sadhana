@@ -1,5 +1,5 @@
-// Садхана: работа без интернета. Версия ef4a07cdf8
-const CACHE='sadhana-ef4a07cdf8';
+// Садхана: работа без интернета. Версия ea5eece53a
+const CACHE='sadhana-ea5eece53a';
 const FILES=["./","index.html","manifest.webmanifest","fonts/manrope-cyrillic-400-normal.woff2","fonts/manrope-latin-400-normal.woff2","fonts/manrope-cyrillic-600-normal.woff2","fonts/manrope-latin-600-normal.woff2","fonts/manrope-cyrillic-700-normal.woff2","fonts/manrope-latin-700-normal.woff2","fonts/jetbrains-mono-cyrillic-500-normal.woff2","fonts/jetbrains-mono-latin-500-normal.woff2","fonts/jetbrains-mono-cyrillic-700-normal.woff2","fonts/jetbrains-mono-latin-700-normal.woff2","fonts/yeseva-one-cyrillic-400-normal.woff2","fonts/yeseva-one-latin-400-normal.woff2","icons/apple-touch-icon.png","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png"];
 self.addEventListener('install', e=>{ e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())); });
 self.addEventListener('activate', e=>{ e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())); });

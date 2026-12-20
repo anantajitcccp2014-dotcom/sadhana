@@ -24,6 +24,18 @@
       <label>подъём<input type="time" id="inWake"></label>
       <label>отбой<input type="time" id="inSleep"></label>
     </div>
+    <div class="alarmline" id="alarmLine" hidden>
+      <div class="atop">
+        <div class="ainfo"><span class="aicon">⏰</span><b id="alarmAt">—</b><span id="alarmLeft"></span></div>
+        <div class="abtns"><button id="alarmChange">Изменить</button><button id="alarmCancel">Отменить</button></div>
+      </div>
+      <div class="aedit" id="alarmEdit" hidden>
+        <label>Разбудить в<input type="time" id="alarmTime"></label>
+        <button class="primary" id="alarmTimeOk">Поставить</button>
+      </div>
+      <div class="hint2" id="alarmWarn"></div>
+    </div>
+    <button class="alarmset" id="alarmSet" hidden>⏰ Поставить будильник</button>
     <div class="sleepline"><span>Сон прошлой ночью</span><b id="sleepDur">—</b></div>
   </section>
 
@@ -50,6 +62,20 @@
 
   <section class="card">
     <label class="switch"><input type="checkbox" id="sleepOn"><span>Отмечать подъём и отбой, считать сон</span></label>
+  </section>
+
+  <section class="card" id="alarmSettings" hidden>
+    <div class="label">Будильник после отбоя</div>
+    <label class="switch"><input type="checkbox" id="alOn"><span>Заводить будильник, когда нажимаю «Лёг»</span></label>
+    <div id="alBox">
+      <div class="field"><span>Разбудить через</span>
+        <div class="hm"><input type="number" id="alH" min="0" max="16" inputmode="numeric"> ч <input type="number" id="alM" min="0" max="59" step="5" inputmode="numeric"> мин</div>
+      </div>
+      <div class="field"><span>Мелодия</span><div class="sounds" id="alSounds"></div></div>
+      <label class="field"><span>Сколько секунд звучит</span><input type="number" id="alSec" min="5" max="1800" inputmode="numeric"></label>
+      <label class="switch"><input type="checkbox" id="alFade"><span>Громкость нарастает плавно</span></label>
+      <div id="alChecks"></div>
+    </div>
   </section>
 
   <section class="card">
@@ -91,6 +117,21 @@
   </section>
 
   <div class="status" id="status2"></div>
+</div>
+
+<div class="focus c-dawn" id="ringScreen" hidden>
+  <div>
+    <div class="fname">Доброе утро!</div>
+    <div class="fsince" id="ringDate"></div>
+  </div>
+  <div>
+    <div class="fclock" id="ringClock"></div>
+    <div class="fday" id="ringNote"></div>
+  </div>
+  <div class="fbtns">
+    <button class="fstop" id="ringWoke">Встал</button>
+    <button class="fhide" id="ringMute">Выключить звук</button>
+  </div>
 </div>
 
 <div class="focus" id="focus" hidden>

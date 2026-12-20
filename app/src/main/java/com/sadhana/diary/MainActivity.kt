@@ -2,9 +2,22 @@ package com.sadhana.diary
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -26,6 +39,8 @@ class MainActivity : Activity() {
     private val lock = Any()
 
     private val dataFile: File get() = File(filesDir, "sadhana.json")
+    private var preview: MediaPlayer? = null
+    private val handler = Handler(Looper.getMainLooper())
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,9 +67,48 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
         }
         web.loadUrl("file:///android_asset/index.html")
+        handleAlarmIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAlarmIntent(intent)
+        callJs("window.onResume && window.onResume()")
+    }
+
+    /** Открыто из будильника: «Встал» в уведомлении — выключить звук и запомнить подъём для страницы. */
+    private fun handleAlarmIntent(i: Intent?) {
+        if (i == null) return
+        if (i.getBooleanExtra(Alarm.EXTRA_WOKE, false)) {
+            Alarm.stopRinging(this)
+            Alarm.prefs(this).edit().putLong("pendingWake", System.currentTimeMillis()).apply()
+            i.removeExtra(Alarm.EXTRA_WOKE)
+        }
+        showOverLock(AlarmService.ringing)
+    }
+
+    /** Пока звенит будильник — показываться поверх экрана блокировки и включать экран. */
+    @Suppress("DEPRECATION")
+    private fun showOverLock(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(on)
+            setTurnScreenOn(on)
+        } else {
+            val f = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (on) window.addFlags(f) else window.clearFlags(f)
+        }
+    }
+
+    private fun stopPreview() {
+        handler.removeCallbacksAndMessages(null)
+        try { preview?.stop() } catch (e: Exception) { }
+        preview?.release()
+        preview = null
     }
 
     override fun onPause() {
+        stopPreview()
         callJs("window.flush && window.flush()")
         web.onPause()
         super.onPause()
@@ -108,6 +162,19 @@ class MainActivity : Activity() {
                     }
                 }
                 callJs("window.onBackupSaved($ok)")
+            }
+            REQ_SOUND -> {
+                if (resultCode != RESULT_OK || uri == null) return
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (e: Exception) { }
+                var name = "Свой звук"
+                try {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) name = c.getString(0) ?: name
+                    }
+                } catch (e: Exception) { }
+                callJs("window.onSoundPicked(" + JSONObject.quote(uri.toString()) + "," + JSONObject.quote(name) + ")")
             }
             REQ_IMPORT -> {
                 if (resultCode != RESULT_OK || uri == null) return
@@ -172,6 +239,140 @@ class MainActivity : Activity() {
             }
         }
 
+        // ---------- будильник ----------
+
+        /** Завести будильник на время atMs (миллисекунды, строкой). Ответ: "ok" | "inexact". */
+        @JavascriptInterface
+        fun setAlarm(atMs: String, sound: String, seconds: Int, fade: Boolean): String {
+            val at = atMs.toDoubleOrNull()?.toLong() ?: return "error"
+            val r = Alarm.schedule(this@MainActivity, at, sound, seconds, fade)
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF) }
+            }
+            return r
+        }
+
+        @JavascriptInterface
+        fun cancelAlarm() = Alarm.cancel(this@MainActivity)
+
+        @JavascriptInterface
+        fun stopAlarm() {
+            Alarm.stopRinging(this@MainActivity)
+            runOnUiThread { showOverLock(false) }
+        }
+
+        /** Состояние будильника для страницы (JSON). */
+        @JavascriptInterface
+        fun alarmInfo(): String {
+            val c = this@MainActivity
+            val o = JSONObject()
+            o.put("at", Alarm.scheduledAt(c))
+            o.put("ringing", AlarmService.ringing)
+            o.put("volumeZero", AlarmService.alarmVolumeIsZero(c))
+            var exact = true
+            if (Build.VERSION.SDK_INT >= 31) {
+                exact = (getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+            }
+            o.put("exact", exact)
+            var battery = true
+            if (Build.VERSION.SDK_INT >= 23) {
+                battery = (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+            }
+            o.put("batteryOk", battery)
+            var notif = true
+            if (Build.VERSION.SDK_INT >= 33) {
+                notif = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            }
+            o.put("notifOk", notif)
+            if (!AlarmService.ringing) runOnUiThread { showOverLock(false) }
+            return o.toString()
+        }
+
+        /** Время «Встал» из уведомления (мс) или 0; забирается один раз. */
+        @JavascriptInterface
+        fun takePendingWake(): String {
+            val p = Alarm.prefs(this@MainActivity)
+            val t = p.getLong("pendingWake", 0L)
+            if (t > 0) p.edit().remove("pendingWake").apply()
+            return t.toString()
+        }
+
+        /** Прослушать мелодию 8 секунд (громкостью будильника). */
+        @JavascriptInterface
+        fun previewSound(sound: String) {
+            runOnUiThread {
+                stopPreview()
+                val mp = MediaPlayer()
+                try {
+                    mp.setAudioAttributes(AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    if (sound.startsWith("content:") || sound.startsWith("file:")) {
+                        mp.setDataSource(this@MainActivity, Uri.parse(sound))
+                    } else {
+                        val afd = resources.openRawResourceFd(Alarm.SOUNDS[sound] ?: R.raw.alarm_birds_bells)
+                        mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                        afd.close()
+                    }
+                    mp.prepare()
+                    mp.start()
+                    preview = mp
+                    handler.postDelayed({ stopPreview(); callJs("window.onPreviewEnd && window.onPreviewEnd()") }, 8000)
+                } catch (e: Exception) {
+                    mp.release()
+                    callJs("window.onPreviewEnd && window.onPreviewEnd(true)")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopPreviewSound() {
+            runOnUiThread { stopPreview() }
+        }
+
+        /** Выбрать свой звук из телефона. Ответ придёт в window.onSoundPicked(uri, name). */
+        @JavascriptInterface
+        fun pickSound() {
+            runOnUiThread {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("audio/*")
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(i, REQ_SOUND)
+                } catch (e: Exception) { }
+            }
+        }
+
+        /** Попросить систему не «усыплять» приложение, чтобы будильник срабатывал вовремя. */
+        @JavascriptInterface
+        fun openBatterySettings() {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT < 23) return@runOnUiThread
+                try {
+                    @SuppressLint("BatteryLife")
+                    val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                    startActivity(i)
+                } catch (e: Exception) {
+                    try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Exception) { }
+                }
+            }
+        }
+
+        /** Открыть настройки уведомлений приложения (если их запретили). */
+        @JavascriptInterface
+        fun openNotificationSettings() {
+            runOnUiThread {
+                try {
+                    val i = if (Build.VERSION.SDK_INT >= 26)
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                    startActivity(i)
+                } catch (e: Exception) { }
+            }
+        }
+
         @JavascriptInterface
         fun importBackup() {
             runOnUiThread {
@@ -191,5 +392,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_EXPORT = 1
         private const val REQ_IMPORT = 2
+        private const val REQ_SOUND = 3
+        private const val REQ_NOTIF = 4
     }
 }
