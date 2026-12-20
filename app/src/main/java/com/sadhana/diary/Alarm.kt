@@ -122,6 +122,7 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             Alarm.ACTION_STOP -> Alarm.stopRinging(c)
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                Bedtime.reschedule(c)
                 val at = Alarm.scheduledAt(c)
                 if (at > System.currentTimeMillis()) Alarm.arm(c, at)
                 else if (at > 0) Alarm.prefs(c).edit().remove("at").apply()

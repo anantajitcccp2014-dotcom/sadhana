@@ -27,7 +27,9 @@
     {id:'sloka', name:'Повторение шлок', type:'timer',   color:'night'}
   ]; }
   function defaultAlarm(){ return {on:false, h:7, m:0, sound:'birds_bells', customUri:'', customName:'', seconds:60, fade:true}; }
-  var state = {sleepOn:true, practices:defaultPractices(), welcomed:false, alarm:defaultAlarm()};
+  function defaultBed(){ return {on:false, time:'20:00', days:[true,true,true,true,true,true,true], pre:true, speak:true, tts:true}; }
+  function defaultThoughts(){ return DEFAULT_THOUGHTS.map(function(t,i){ return {id:'n'+(i+1), text:t}; }); }
+  var state = {sleepOn:true, practices:defaultPractices(), welcomed:false, alarm:defaultAlarm(), bed:defaultBed(), thoughts:defaultThoughts()};
   var days = {};
   function todayKey(){ return keyOf(new Date()); }
   var cur = todayKey(), lastToday = cur;
@@ -49,11 +51,11 @@
     return {date:d.date, wake:d.wake||null, sleep:d.sleep||null, v:v};
   }
 
-  function setStatus(t,err){ each([$('status'),$('status2')], function(s){ s.textContent=t||''; s.className='status'+(err?' err':''); }); }
+  function setStatus(t,err){ each([$('status'),$('status2'),$('status3')], function(s){ s.textContent=t||''; s.className='status'+(err?' err':''); }); }
 
   // ---------- хранение ----------
   var LSK = 'sadhana-v1';
-  function snapshot(){ var list=[]; for(var k in days) list.push(days[k]); return JSON.stringify({app:'sadhana', version:2, sleepOn:state.sleepOn, welcomed:state.welcomed, alarm:state.alarm, practices:state.practices, days:list}); }
+  function snapshot(){ var list=[]; for(var k in days) list.push(days[k]); return JSON.stringify({app:'sadhana', version:2, sleepOn:state.sleepOn, welcomed:state.welcomed, alarm:state.alarm, bed:state.bed, thoughts:state.thoughts, practices:state.practices, days:list}); }
   function loadAll(){
     var raw=null;
     try{ raw = App ? App.load() : localStorage.getItem(LSK); }catch(e){}
@@ -64,6 +66,8 @@
       else { state.welcomed=true; var j=pById('japa'); if(o.goal && j) j.goal=o.goal; } // данные первой версии
       if(o.sleepOn===false) state.sleepOn=false;
       if(o.alarm) state.alarm=extend(defaultAlarm(), o.alarm);
+      if(o.bed) state.bed=extend(defaultBed(), o.bed);
+      if(o.thoughts && o.thoughts.length!=null) state.thoughts=o.thoughts;
       if(o.welcomed) state.welcomed=true;
       (o.days||[]).forEach(function(d){ d=migrateDay(d); if(d) days[d.date]=d; });
       return true;
@@ -87,13 +91,17 @@
     if(cur===todayKey()) setDay(cur,{wake:new Date().toISOString()});
     else $('inWake').focus();
   };
+  // «Лёг» в момент ms: отметка отбоя за нужный день и утренний будильник
+  function markSleep(ms){
+    var t=new Date(ms), k=t.getHours()<CUTOFF ? keyOf(new Date(ms-CUTOFF*3600e3)) : keyOf(t);
+    cur=k;
+    if(hasAlarm && state.alarm.on) setAlarmAt(ms + ((+state.alarm.h||0)*60 + (+state.alarm.m||0))*60000);
+    setDay(k,{sleep:t.toISOString()});
+    if(hasBed){ try{ App.bedDone(); }catch(e){} bedShown=0; showBed(false); }
+  }
   $('btnSleep').onclick = function(){
     var now=new Date(), early=now.getHours()<CUTOFF, k=early?addDays(todayKey(),-1):todayKey();
-    if(cur===todayKey() || (early && cur===k)){
-      cur=k;
-      if(hasAlarm && state.alarm.on) setAlarmAt(now.getTime() + ((+state.alarm.h||0)*60 + (+state.alarm.m||0))*60000);
-      setDay(k,{sleep:now.toISOString()});
-    }
+    if(cur===todayKey() || (early && cur===k)) markSleep(now.getTime());
     else $('inSleep').focus();
   };
 
@@ -154,7 +162,140 @@
   function markWake(ms){ var k=keyOf(new Date(ms)); cur=k; setDay(k,{wake:new Date(ms).toISOString()}); }
   $('ringWoke').onclick = function(){ stopRing(); markWake(Date.now()); };
   $('ringMute').onclick = stopRing;
+  // ---------- напоминание об отбое (только в Android-приложении) ----------
+  var hasBed = !!(App && App.setBedtime);
+  var DAYS = ['пн','вт','ср','чт','пт','сб','вс'];
+  var bedShown = 0, bedClosedAt = 0, speaking = null;
+  function bedMinute(){ var p=(state.bed.time||'20:00').split(':'); return (+p[0])*60 + (+p[1]||0); }
+  function syncBedtime(){
+    if(!hasBed) return;
+    var mask=0; state.bed.days.forEach(function(on,i){ if(on) mask|=(1<<i); });
+    try{ App.setBedtime(JSON.stringify({on:!!state.bed.on, minute:bedMinute(), days:mask, pre:!!state.bed.pre, preMin:30,
+      speak:!!state.bed.speak, tts:!!state.bed.tts, thoughts:state.thoughts})); }catch(e){}
+  }
+  function bedInfo(){ try{ return JSON.parse(App.bedtimeInfo()); }catch(e){ return {}; } }
+  function showBed(on, bi){
+    $('bedScreen').hidden=!on;
+    document.body.style.overflow = on ? 'hidden' : '';
+    if(!on) return;
+    var n=new Date(); $('bedClock').textContent=pad(n.getHours())+':'+pad(n.getMinutes());
+    $('bedThought').textContent = (bi && bi.thoughtText) || 'Пора отдыхать. Спокойной ночи!';
+    $('bedSay').hidden = !state.bed.speak;
+    $('bedSay').setAttribute('data-id', (bi && bi.thoughtId) || '');
+  }
+  function checkBed(){
+    if(!hasBed) return;
+    var ps=0; try{ ps=+App.takePendingSleep(); }catch(e){}
+    if(ps>0) markSleep(ps);
+    var bi=bedInfo();
+    // экран «Пора отдыхать» — пока напоминание свежее (2 часа) и его не закрыли
+    var fresh = bi.shownAt && Date.now()-bi.shownAt < 2*3600e3 && bi.shownAt > bedClosedAt;
+    if(fresh && bi.shownAt!==bedShown){ bedShown=bi.shownAt; showBed(true, bi); }
+    else if(!fresh && !$('bedScreen').hidden){ showBed(false); }
+  }
+  $('bedSlept').onclick=function(){ stopSpeak(); markSleep(Date.now()); };
+  $('bedSnooze').onclick=function(){ stopSpeak(); try{ App.bedSnooze(); }catch(e){} bedClosedAt=Date.now(); showBed(false); setStatus('Напомню через 15 минут.'); };
+  $('bedClose').onclick=function(){ stopSpeak(); try{ App.bedDone(); }catch(e){} bedClosedAt=Date.now(); showBed(false); };
+  $('bedSay').onclick=function(){ var id=this.getAttribute('data-id'), t=$('bedThought').textContent; sayThought(id, t, 'bed'); };
+
+  function stopSpeak(){ if(speaking){ speaking=null; try{ App.stopSpeaking(); }catch(e){} } }
+  function sayThought(id, text, who){
+    if(speaking===who){ stopSpeak(); refreshSpeakButtons(); return; }
+    speaking=who; refreshSpeakButtons();
+    try{ App.speak(id||'', text, !!state.bed.tts || who==='try'); }catch(e){ speaking=null; }
+  }
+  window.onSpeakEnd=function(r){
+    speaking=null; refreshSpeakButtons();
+    if(r==='notts') setStatus('Голос телефона недоступен: проверьте в настройках Android «Синтез речи» и русский язык.', true);
+    else if(r==='novoice') setStatus('Для этой мысли нет записи, а голос телефона выключен.', true);
+    else if(r==='error') setStatus('Не получилось воспроизвести.', true);
+  };
+  function refreshSpeakButtons(){
+    $('bedSay').textContent = speaking==='bed' ? '■ Стоп' : '▶ Прослушать';
+    $('bdTry').textContent = speaking==='try' ? '■ Стоп' : '▶ Прослушать пример';
+    if(!$('thoughtsView').hidden) renderThoughts();
+  }
+
+  // настройки напоминания
+  function renderBedSettings(){
+    $('bedSettings').hidden=!hasBed;
+    if(!hasBed) return;
+    var b=state.bed;
+    $('bdOn').checked=!!b.on; $('bdBox').hidden=!b.on;
+    if(document.activeElement!==$('bdTime')) $('bdTime').value=b.time;
+    $('bdDays').innerHTML=DAYS.map(function(d,i){ return '<button class="'+(b.days[i]?'on':'')+'" data-day="'+i+'">'+d+'</button>'; }).join('');
+    $('bdPre').checked=!!b.pre; $('bdSpeak').checked=!!b.speak; $('bdTts').checked=!!b.tts; $('bdTtsRow').hidden=!b.speak;
+    $('bdThoughts').textContent='Мысли на ночь ('+state.thoughts.length+') — изменить';
+    var bi=bedInfo();
+    $('bdNext').textContent = bi.next ? 'Следующее напоминание: '+(keyOf(new Date(bi.next))===todayKey()?'сегодня':DOW[new Date(bi.next).getDay()]+', '+new Date(bi.next).getDate()+' '+MON[new Date(bi.next).getMonth()])+' в '+hm(new Date(bi.next).toISOString())+'.' : '';
+  }
+  function saveBed(){ persist(); syncBedtime(); renderBedSettings(); }
+  $('bdOn').onchange=function(e){ state.bed.on=!!e.target.checked; saveBed(); };
+  $('bdTime').onchange=function(e){ if(e.target.value){ state.bed.time=e.target.value; saveBed(); } };
+  $('bdDays').onclick=function(e){ var d=e.target.getAttribute && e.target.getAttribute('data-day'); if(d==null) return; state.bed.days[+d]=!state.bed.days[+d]; saveBed(); };
+  $('bdPre').onchange=function(e){ state.bed.pre=!!e.target.checked; saveBed(); };
+  $('bdSpeak').onchange=function(e){ state.bed.speak=!!e.target.checked; saveBed(); };
+  $('bdTts').onchange=function(e){ state.bed.tts=!!e.target.checked; saveBed(); };
+  $('bdTry').onclick=function(){ var t=state.thoughts[Math.floor(Math.random()*state.thoughts.length)]; if(t) sayThought(t.id, t.text, 'try'); };
+  $('bdThoughts').onclick=function(){ openThoughts(); };
+
+  // редактор мыслей
+  var editingT=null, delArmedT=null, recordingT=null, voices={};
+  function loadVoices(){ voices={}; try{ JSON.parse(App.voiceIds()).forEach(function(id){ voices[id]=true; }); }catch(e){} }
+  function openThoughts(){ stopSpeak(); loadVoices(); editingT=null; delArmedT=null; $('settings').hidden=true; $('thoughtsView').hidden=false; renderThoughts(); window.scrollTo(0,0); }
+  function closeThoughts(){ if(recordingT) stopRec(); stopSpeak(); $('thoughtsView').hidden=true; $('settings').hidden=false; renderSettings(); window.scrollTo(0,0); }
+  $('closeThoughts').onclick=closeThoughts;
+  function renderThoughts(){
+    var bi=bedInfo();
+    $('tlist').innerHTML = state.thoughts.map(function(t){
+      var id=esc(t.id), v=!!voices[t.id], h='<div class="titem'+(bi.thoughtId===t.id?' cur':'')+'" data-tid="'+id+'">';
+      if(editingT===t.id) h+='<textarea id="tEdit">'+esc(t.text)+'</textarea><div class="tbtns"><button class="save" data-t="save">Сохранить</button><button data-t="cancel">Отмена</button></div>';
+      else {
+        h+='<div class="ttext">'+esc(t.text)+'</div><div class="tbtns">';
+        h+= recordingT===t.id ? '<button class="rec" data-t="stoprec">■ Остановить запись</button>' : '<button class="voice" data-t="rec">🎙 '+(v?'Перезаписать':'Записать голосом')+'</button>';
+        if(v || state.bed.tts) h+='<button class="voice" data-t="play">'+(speaking==='t:'+t.id?'■ Стоп':'▶ Прослушать')+'</button>';
+        if(v) h+='<button data-t="delvoice">Удалить запись</button>';
+        h+='<button data-t="edit">✎ Изменить</button><button class="del'+(delArmedT===t.id?' armed':'')+'" data-t="del">'+(delArmedT===t.id?'Точно удалить?':'Удалить')+'</button>';
+        if(v) h+='<span class="vtag">мой голос</span>';
+        h+='</div>';
+      }
+      return h+'</div>';
+    }).join('') || '<div class="hint2">Мыслей пока нет. Добавьте первую.</div>';
+  }
+  function tById(id){ for(var i=0;i<state.thoughts.length;i++) if(state.thoughts[i].id===id) return state.thoughts[i]; return null; }
+  function saveThoughts(){ persist(); syncBedtime(); renderThoughts(); }
+  function stopRec(){ var ok=false; try{ ok=App.stopRecording(); }catch(e){} var id=recordingT; recordingT=null; loadVoices(); renderThoughts(); setStatus(ok?'Запись сохранена.':'Запись не получилась, попробуйте ещё раз.', !ok); return id; }
+  window.onRecStopped=function(){ recordingT=null; loadVoices(); renderThoughts(); setStatus('Запись остановлена: не больше полутора минут.'); };
+  $('tlist').onclick=function(e){
+    var b=closestAttr(e.target,'data-t',this); if(!b) return;
+    var item=closestAttr(b,'data-tid',this); if(!item) return;
+    var id=item.getAttribute('data-tid'), t=tById(id), act=b.getAttribute('data-t'); if(!t) return;
+    if(act!=='del') delArmedT=null;
+    if(act==='edit'){ stopSpeak(); editingT=id; renderThoughts(); var ta=$('tEdit'); if(ta){ ta.focus(); } }
+    else if(act==='cancel'){ editingT=null; renderThoughts(); }
+    else if(act==='save'){ var v=$('tEdit').value.replace(/^\s+|\s+$/g,''); if(!v){ setStatus('Мысль не может быть пустой.', true); return; } t.text=v; editingT=null; saveThoughts(); setStatus('Сохранено.'); }
+    else if(act==='del'){ if(delArmedT!==id){ delArmedT=id; renderThoughts(); return; } delArmedT=null; try{ App.deleteRecording(id); }catch(err){} state.thoughts=state.thoughts.filter(function(x){ return x.id!==id; }); saveThoughts(); setStatus('Мысль удалена.'); }
+    else if(act==='rec'){
+      stopSpeak(); if(recordingT) stopRec();
+      var r='error'; try{ r=App.startRecording(id); }catch(err){}
+      if(r==='ok'){ recordingT=id; setStatus('Идёт запись… Прочитайте мысль и нажмите «Остановить запись».'); }
+      else if(r==='mic') setStatus('Разрешите приложению доступ к микрофону и нажмите «Записать» ещё раз.', true);
+      else setStatus('Не получилось начать запись.', true);
+      renderThoughts();
+    }
+    else if(act==='stoprec'){ stopRec(); }
+    else if(act==='play'){ if(recordingT) stopRec(); sayThought(id, t.text, 't:'+id); }
+    else if(act==='delvoice'){ try{ App.deleteRecording(id); }catch(err){} loadVoices(); renderThoughts(); setStatus('Запись удалена.'); }
+  };
+  $('addThought').onclick=function(){ var id='u'+Date.now().toString(36); state.thoughts.push({id:id, text:'Новая мысль'}); editingT=id; saveThoughts(); setTimeout(function(){ var ta=$('tEdit'); if(ta){ ta.select(); ta.scrollIntoView(); } },30); };
+  $('restoreThoughts').onclick=function(){
+    var have={}, n=0; state.thoughts.forEach(function(t){ have[t.id]=true; });
+    defaultThoughts().forEach(function(t){ if(!have[t.id]){ state.thoughts.push(t); n++; } });
+    saveThoughts(); setStatus(n?'Возвращено мыслей: '+n+'.':'Все исходные мысли уже на месте.');
+  };
+
   function checkAlarm(){
+    checkBed();
     if(!hasAlarm) return;
     var was=info.ringing; alarmInfo();
     var pw=0; try{ pw=+App.takePendingWake(); }catch(e){}
@@ -247,6 +388,8 @@
   $('fHide').onclick = closeFocus;
   window.onBack = function(){
     if(!$('ringScreen').hidden){ stopRing(); return true; }
+    if(!$('bedScreen').hidden){ $('bedClose').onclick(); return true; }
+    if(!$('thoughtsView').hidden){ closeThoughts(); return true; }
     if(focusId){ closeFocus(); return true; }
     if(!$('settings').hidden){ closeSettings(); return true; }
     return false;
@@ -429,6 +572,7 @@
   }
   function renderSettings(){
     renderAlarmSettings();
+    renderBedSettings();
     $('sleepOn').checked=state.sleepOn;
     var n=state.practices.length;
     $('plist').innerHTML = n ? state.practices.map(function(p,i){
@@ -544,7 +688,7 @@
   // ---------- запуск ----------
   try{ if(App && App.isDark()) document.documentElement.setAttribute('data-theme','dark'); }catch(e){}
   if(!App && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.setAttribute('data-theme','dark');
-  loadAll(); render(); checkAlarm();
+  loadAll(); render(); syncBedtime(); checkAlarm();
   if(!App){
     // веб-версия: попросить браузер не стирать записи и работать без интернета
     try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){}); }catch(e){}

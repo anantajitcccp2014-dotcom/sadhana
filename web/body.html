@@ -78,6 +78,23 @@
     </div>
   </section>
 
+  <section class="card" id="bedSettings" hidden>
+    <div class="label">Напоминание об отбое</div>
+    <label class="switch"><input type="checkbox" id="bdOn"><span>Напоминать, что пора ложиться</span></label>
+    <div id="bdBox">
+      <label class="field"><span>Время отбоя</span><input type="time" id="bdTime" class="tinput"></label>
+      <div class="field"><span>По каким дням</span><div class="days" id="bdDays"></div></div>
+      <label class="switch"><input type="checkbox" id="bdPre"><span>Предупредить за 30 минут</span></label>
+      <label class="switch"><input type="checkbox" id="bdSpeak"><span>Проговаривать мысль на ночь вслух</span></label>
+      <label class="switch sub" id="bdTtsRow"><input type="checkbox" id="bdTts"><span>Если нет моей записи — читать голосом телефона</span></label>
+      <div class="bdrow">
+        <button class="linkbtn" id="bdThoughts">Мысли на ночь</button>
+        <button class="linkbtn" id="bdTry">▶ Прослушать пример</button>
+      </div>
+      <div class="hint2" id="bdNext"></div>
+    </div>
+  </section>
+
   <section class="card">
     <div class="label">Мои практики</div>
     <div id="plist"></div>
@@ -117,6 +134,31 @@
   </section>
 
   <div class="status" id="status2"></div>
+</div>
+
+<div class="wrap" id="thoughtsView" hidden>
+  <header>
+    <button class="back" id="closeThoughts">‹ Назад</button>
+    <h1>Мысли на ночь</h1>
+  </header>
+  <div class="hint2 intro">Каждый вечер в напоминании показывается следующая мысль по кругу. Свою запись голосом можно сделать к любой из них — тогда вместо голоса телефона зазвучит она.</div>
+  <div id="tlist"></div>
+  <button class="add" id="addThought">+ Добавить мысль</button>
+  <button class="linkbtn center" id="restoreThoughts">Вернуть удалённые мысли из исходного списка</button>
+  <div class="status" id="status3"></div>
+</div>
+
+<div class="focus night" id="bedScreen" hidden>
+  <div>
+    <div class="fname">Пора отдыхать</div>
+    <div class="fsince" id="bedClock"></div>
+  </div>
+  <div class="bthought" id="bedThought"></div>
+  <div class="fbtns">
+    <button class="fstop" id="bedSlept">Лёг</button>
+    <div class="row bsec"><button class="fhide" id="bedSnooze">Ещё 15 минут</button><button class="fhide" id="bedSay">▶ Прослушать</button></div>
+    <button class="fhide" id="bedClose">Закрыть</button>
+  </div>
 </div>
 
 <div class="focus c-dawn" id="ringScreen" hidden>

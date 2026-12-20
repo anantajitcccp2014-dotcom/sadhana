@@ -44,7 +44,7 @@ function copyFonts(out){
 
 (async()=>{
   const css=(await postcss([cp({preserve:true})]).process(fs.readFileSync(path.join(root,'web/style.css'),'utf8'),{from:undefined})).css;
-  const js=fs.readFileSync(path.join(root,'web/app.js'),'utf8'); // уже ES5
+  const js=fs.readFileSync(path.join(root,'web/thoughts.js'),'utf8')+'\n'+fs.readFileSync(path.join(root,'web/app.js'),'utf8'); // уже ES5
   const body=fs.readFileSync(path.join(root,'web/body.html'),'utf8');
 
   // Android

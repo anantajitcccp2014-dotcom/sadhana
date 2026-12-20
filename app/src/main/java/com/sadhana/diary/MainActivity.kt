@@ -10,6 +10,10 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +27,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -40,6 +45,11 @@ class MainActivity : Activity() {
 
     private val dataFile: File get() = File(filesDir, "sadhana.json")
     private var preview: MediaPlayer? = null
+    private var recorder: MediaRecorder? = null
+    private var recFile: File? = null
+    private var recId: String? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
     private val handler = Handler(Looper.getMainLooper())
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
@@ -85,6 +95,11 @@ class MainActivity : Activity() {
             Alarm.prefs(this).edit().putLong("pendingWake", System.currentTimeMillis()).apply()
             i.removeExtra(Alarm.EXTRA_WOKE)
         }
+        if (i.getBooleanExtra(Bedtime.EXTRA_SLEPT, false)) {
+            Bedtime.dismiss(this)
+            Bedtime.prefs(this).edit().putLong("pendingSleep", System.currentTimeMillis()).apply()
+            i.removeExtra(Bedtime.EXTRA_SLEPT)
+        }
         showOverLock(AlarmService.ringing)
     }
 
@@ -100,7 +115,49 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun stopRecordingNow(): Boolean {
+        val r = recorder ?: return false
+        recorder = null
+        var ok = true
+        try { r.stop() } catch (e: Exception) { ok = false }
+        r.release()
+        val tmp = recFile
+        val id = recId
+        if (tmp != null && id != null) {
+            if (ok && tmp.length() > 0) tmp.renameTo(Bedtime.voiceFile(this, id)) else tmp.delete()
+        }
+        recFile = null
+        recId = null
+        return ok
+    }
+
+    private fun speakWithTts(text: String, tries: Int = 0) {
+        if (tts == null) {
+            tts = TextToSpeech(this) { st ->
+                if (st == TextToSpeech.SUCCESS) {
+                    val r = tts?.setLanguage(Locale("ru", "RU")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                }
+            }
+        }
+        val t = tts ?: return
+        if (!ttsReady) {
+            if (tries < 20) handler.postDelayed({ speakWithTts(text, tries + 1) }, 250)
+            else callJs("window.onSpeakEnd && window.onSpeakEnd('notts')")
+            return
+        }
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { callJs("window.onSpeakEnd && window.onSpeakEnd('ok')") }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { callJs("window.onSpeakEnd && window.onSpeakEnd('error')") }
+        })
+        t.setSpeechRate(0.92f)
+        t.speak(BedtimeService.spoken(text), TextToSpeech.QUEUE_FLUSH, Bundle(), "test")
+    }
+
     private fun stopPreview() {
+        try { tts?.stop() } catch (e: Exception) { }
         handler.removeCallbacksAndMessages(null)
         try { preview?.stop() } catch (e: Exception) { }
         preview?.release()
@@ -121,6 +178,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopRecordingNow()
+        tts?.shutdown()
         web.destroy()
         super.onDestroy()
     }
@@ -373,6 +432,135 @@ class MainActivity : Activity() {
             }
         }
 
+        // ---------- напоминание об отбое ----------
+
+        @JavascriptInterface
+        fun setBedtime(json: String) {
+            Bedtime.configure(this@MainActivity, json)
+            val on = try { JSONObject(json).optBoolean("on") } catch (e: Exception) { false }
+            if (on && Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF) }
+            }
+        }
+
+        /** Состояние для страницы: когда показано напоминание, какая мысль, когда следующее. */
+        @JavascriptInterface
+        fun bedtimeInfo(): String {
+            val p = Bedtime.prefs(this@MainActivity)
+            val o = JSONObject()
+            o.put("shownAt", p.getLong("shownAt", 0L))
+            o.put("thoughtId", p.getString("thoughtId", ""))
+            o.put("thoughtText", p.getString("thoughtText", ""))
+            o.put("next", p.getLong("next", 0L))
+            return o.toString()
+        }
+
+        @JavascriptInterface
+        fun bedDone() = Bedtime.dismiss(this@MainActivity)
+
+        @JavascriptInterface
+        fun bedSnooze() = Bedtime.snooze(this@MainActivity)
+
+        /** Время «Лёг» из уведомления отбоя (мс) или 0; забирается один раз. */
+        @JavascriptInterface
+        fun takePendingSleep(): String {
+            val p = Bedtime.prefs(this@MainActivity)
+            val t = p.getLong("pendingSleep", 0L)
+            if (t > 0) p.edit().remove("pendingSleep").apply()
+            return t.toString()
+        }
+
+        /** Проговорить мысль: своя запись, если есть, иначе голос телефона. Конец — window.onSpeakEnd(ok|notts|error). */
+        @JavascriptInterface
+        fun speak(id: String, text: String, allowTts: Boolean) {
+            runOnUiThread {
+                stopPreview()
+                val f = if (id.isNotEmpty()) Bedtime.voiceFile(this@MainActivity, id) else null
+                if (f != null && f.exists()) {
+                    val mp = MediaPlayer()
+                    try {
+                        mp.setDataSource(f.absolutePath)
+                        mp.prepare()
+                        mp.setOnCompletionListener { callJs("window.onSpeakEnd && window.onSpeakEnd('ok')") }
+                        mp.start()
+                        preview = mp
+                    } catch (e: Exception) {
+                        mp.release()
+                        callJs("window.onSpeakEnd && window.onSpeakEnd('error')")
+                    }
+                } else if (allowTts) {
+                    speakWithTts(text)
+                } else {
+                    callJs("window.onSpeakEnd && window.onSpeakEnd('novoice')")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopSpeaking() {
+            runOnUiThread { stopPreview() }
+        }
+
+        /** Записать свой голос для мысли id. Ответ: ok | mic (нужно разрешение) | error. */
+        @JavascriptInterface
+        fun startRecording(id: String): String {
+            if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC) }
+                return "mic"
+            }
+            return try {
+                runOnUiThread { stopPreview() }
+                stopRecordingNow()
+                val dir = File(filesDir, "voice")
+                dir.mkdirs()
+                val tmp = File(dir, "rec.tmp.m4a")
+                @Suppress("DEPRECATION")
+                val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this@MainActivity) else MediaRecorder()
+                r.setAudioSource(MediaRecorder.AudioSource.MIC)
+                r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                r.setAudioSamplingRate(44100)
+                r.setAudioEncodingBitRate(96000)
+                r.setMaxDuration(90_000)
+                r.setOutputFile(tmp.absolutePath)
+                r.setOnInfoListener { _, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                        val ok = stopRecordingNow()
+                        callJs("window.onRecStopped && window.onRecStopped($ok)")
+                    }
+                }
+                r.prepare()
+                r.start()
+                recorder = r
+                recFile = tmp
+                recId = id
+                "ok"
+            } catch (e: Exception) {
+                stopRecordingNow()
+                "error"
+            }
+        }
+
+        @JavascriptInterface
+        fun stopRecording(): Boolean = stopRecordingNow()
+
+        @JavascriptInterface
+        fun deleteRecording(id: String) {
+            Bedtime.voiceFile(this@MainActivity, id).delete()
+        }
+
+        /** Для каких мыслей есть свои записи (JSON-массив id). */
+        @JavascriptInterface
+        fun voiceIds(): String {
+            val a = JSONArray()
+            File(filesDir, "voice").listFiles()?.forEach { f ->
+                if (f.name.endsWith(".m4a") && !f.name.startsWith("rec.tmp")) a.put(f.name.removeSuffix(".m4a"))
+            }
+            return a.toString()
+        }
+
         @JavascriptInterface
         fun importBackup() {
             runOnUiThread {
@@ -394,5 +582,6 @@ class MainActivity : Activity() {
         private const val REQ_IMPORT = 2
         private const val REQ_SOUND = 3
         private const val REQ_NOTIF = 4
+        private const val REQ_MIC = 5
     }
 }

@@ -199,6 +199,36 @@ td.dim{color:var(--muted)}
 .alwarn{border-left:3px solid var(--danger);padding:6px 10px;font-size:.84rem;margin-top:8px}
 .alwarn button{color:var(--dawn);font-weight:700;text-decoration:underline;padding:4px 0;display:block}
 
+/* напоминание об отбое */
+#bdBox > *{margin-top:12px}
+.tinput{font:inherit;font-family:var(--f-num);font-size:1.1rem;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.days{display:-webkit-box;display:-webkit-flex;display:flex}
+.days button{-webkit-box-flex:1;-webkit-flex:1;flex:1;padding:9px 0;font-size:.85rem;font-weight:600;color:var(--muted);border:1px solid var(--line)}
+.days button + button{border-left:0}
+.days button:first-child{border-radius:10px 0 0 10px}
+.days button:last-child{border-radius:0 10px 10px 0}
+.days button.on{background:var(--night-soft);color:var(--night);border-color:var(--night)}
+.switch.sub{padding-left:34px;font-size:.86rem;color:var(--muted)}
+.bdrow{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;-webkit-flex-wrap:wrap;flex-wrap:wrap}
+.linkbtn{color:var(--night);font-weight:700;font-size:.9rem;padding:8px 0;text-decoration:underline;text-underline-offset:3px}
+.linkbtn.center{display:block;margin:6px auto 0;color:var(--muted);font-weight:600;font-size:.82rem}
+#thoughtsView .intro{margin-bottom:12px}
+.titem{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.titem .ttext{font-size:.95rem;line-height:1.5}
+.titem.cur{border-color:var(--night)}
+.titem textarea{width:100%;min-height:6.5em;font:inherit;font-size:.95rem;line-height:1.45;padding:8px;border:1px solid var(--night);border-radius:8px;background:var(--bg);color:var(--ink);resize:vertical}
+.titem .tbtns{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;align-items:center;margin-top:8px}
+.titem .tbtns button{font-size:.82rem;font-weight:600;color:var(--muted);padding:6px 10px 6px 0;margin-right:6px}
+.titem .tbtns .voice{color:var(--night)}
+.titem .tbtns .rec{color:var(--danger)}
+.titem .tbtns .del.armed{color:var(--danger)}
+.titem .tbtns .save{color:var(--surface);background:var(--night);border-radius:999px;padding:6px 14px}
+.vtag{font-size:.72rem;font-weight:700;color:var(--night);background:var(--night-soft);border-radius:999px;padding:2px 8px;margin-left:auto}
+.focus.night{--pf:#a5b1f0}
+.focus .bthought{font-family:var(--f-display);font-size:1.3rem;line-height:1.45;max-width:30em;color:var(--focus-ink);padding:0 4px}
+.focus .bsec{margin-top:6px}
+.focus .bsec .fhide{margin-top:0}
+
 /* резервная копия */
 .backup button{border:1px solid var(--line);border-radius:10px;padding:11px 8px;text-align:center;font-size:.85rem;font-weight:600}
 .hint2{font-size:.78rem;color:var(--muted)}

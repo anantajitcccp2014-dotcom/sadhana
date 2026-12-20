@@ -151,5 +151,16 @@ if __name__ == '__main__':
     save('alarm_birds', birds(rng, 1.2) + ambient(rng, .06))
     save('alarm_bells', chimes(rng, 1.1))
     save('alarm_bowl', bowl(rng))
+    # Напоминание об отбое: короткие, мягкие, без петли.
+    bowl_parts = [(1, 1.0), (2.71, .45), (5.15, .18), (8.17, .06)]
+    hit = bell(174.6, 1.0, bowl_parts, [6.0, 3.5, 1.8, .9], dur=10.0, attack=.015, detune=.0035)
+    small = bell(1318.5, .12, CHIME_PARTIALS, CHIME_DECAYS, dur=4.0); i = int(2.2 * SR)
+    hit[i:i + len(small)] += small
+    fade = np.ones(len(hit)); fade[-SR:] = np.linspace(1, 0, SR)
+    save('bed_bowl', hit * fade)
+    ch = np.zeros(int(4.0 * SR))
+    for at, f in [(0.0, 1568.0), (0.45, 1318.5)]:
+        b = bell(f, .5, CHIME_PARTIALS, CHIME_DECAYS, dur=3.5); i = int(at * SR); ch[i:i + len(b)] += b[:len(ch) - i]
+    save('bed_chime', ch)
     for f in sorted(os.listdir(out_dir)):
         print(f, os.path.getsize(os.path.join(out_dir, f)) // 1024, 'KB')
