@@ -38,7 +38,7 @@ object Bedtime {
     const val ACTION_SNOOZE = "com.sadhana.diary.BED_SNOOZE"
     const val EXTRA_SLEPT = "slept"
     const val CHANNEL = "bedtime"
-    const val CHANNEL_PRE = "bedtime_pre3"   // без звука канала: колокольчик играет само приложение
+    const val CHANNEL_PRE = "bedtime_pre2"
     const val NOTIF_ID = 109
     const val NOTIF_PRE_ID = 110
     const val SNOOZE_MIN = 15
@@ -152,11 +152,15 @@ object Bedtime {
             ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             nm.createNotificationChannel(ch)
         }
+        nm.deleteNotificationChannel("bedtime_pre3")   // канал из сборки 6
         if (nm.getNotificationChannel(CHANNEL_PRE) == null) {
-            nm.deleteNotificationChannel("bedtime_pre2")
             val ch = NotificationChannel(CHANNEL_PRE, "Скоро отбой", NotificationManager.IMPORTANCE_DEFAULT)
             ch.description = "Предупреждение за полчаса до отбоя"
-            ch.setSound(null, null)
+            ch.setSound(
+                Uri.parse("android.resource://" + c.packageName + "/" + R.raw.bed_chime),
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            )
             nm.createNotificationChannel(ch)
         }
     }
@@ -189,30 +193,11 @@ object Bedtime {
 }
 
 class BedtimeReceiver : BroadcastReceiver() {
-    /** Тихий колокольчик предупреждения — потоком будильника, чтобы звучал и на беззвучном. */
-    private fun chime(c: Context) {
-        val done = goAsync()
-        try {
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            mp.setDataSource(c, Uri.parse("android.resource://" + c.packageName + "/" + R.raw.bed_chime))
-            mp.prepare()
-            mp.setVolume(0.5f, 0.5f)
-            mp.setOnCompletionListener { it.release(); done.finish() }
-            mp.start()
-        } catch (e: Exception) {
-            done.finish()
-        }
-    }
-
     override fun onReceive(c: Context, intent: Intent) {
         when (intent.action) {
             Bedtime.ACTION_PRE -> {
                 Bedtime.reschedule(c)
                 Bedtime.showPre(c)
-                chime(c)
             }
             Bedtime.ACTION_BED, Bedtime.ACTION_SNOOZE_FIRE -> {
                 if (intent.action == Bedtime.ACTION_BED) Bedtime.reschedule(c)
@@ -235,7 +220,7 @@ class BedtimeService : Service() {
     private var thoughtText = ""
 
     private val attrs: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ALARM)   // звучит и на беззвучном режиме (громкостью будильника)
+        .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)   // на беззвучном режиме телефон промолчит
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
